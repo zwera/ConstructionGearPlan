@@ -58,4 +58,4 @@ psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f sql/seed.sql
 
 ## 시연 동영상
 
-시연 동영상 링크는 제출 전 YouTube 일부 공개 또는 Google Drive 링크로 교체합니다.
+[Google Drive 시연 동영상](https://drive.google.com/drive/folders/1cdBF4Ts6ag-dMj0cUgOLPmolCPoa-9_Y?usp=drive_link)
