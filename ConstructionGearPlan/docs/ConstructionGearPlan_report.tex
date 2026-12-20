@@ -123,8 +123,48 @@ ERD는 도메인별로 나눈 다섯 장의 이미지로 제시한다. 전체 �
 \end{tabularx}\end{center}
 \normalsize
 
+\subsection{컬럼·타입·NULL·제약조건 상세}
+표의 \texttt{NN}은 \texttt{NOT NULL}, \texttt{N}은 NULL 허용을 뜻한다. 괄호 안에는 주요 제약조건을 표시했다. 모든 \texttt{\_id} 기본키는 \texttt{integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY}이며, 시간 기록은 \texttt{timestamptz}이다. 이 표는 \texttt{schema.sql}과 같은 버전으로 관리한다.
+
+\scriptsize
+\begin{longtable}{p{0.23\linewidth}p{0.25\linewidth}p{0.42\linewidth}}
+\toprule
+테이블 & 컬럼(타입, NULL) & PK·FK·UNIQUE·CHECK 등 제약조건\\\midrule
+\endfirsthead
+\toprule
+테이블 & 컬럼(타입, NULL) & PK·FK·UNIQUE·CHECK 등 제약조건\\\midrule
+\endhead
+\texttt{users} & \texttt{user\_id int NN}, \texttt{username varchar(50) NN}, \texttt{password\_hash varchar(255) NN}, \texttt{role varchar(20) NN}, \texttt{full\_name varchar(100) NN}, \texttt{email varchar(254) N}, \texttt{created\_at timestamptz NN} & PK: user\_id; UNIQUE: username, email; CHECK: role; partial UNIQUE: ADMIN 1명\\
+\texttt{sites} & \texttt{site\_id int NN}, 코드·명칭·위치 \texttt{varchar NN}, 계획/실제일 \texttt{date}, 상태 \texttt{varchar NN}, 설명 \texttt{text N} & PK; site\_code UNIQUE; 계획 종료일 $\ge$ 시작일; 상태 CHECK\\
+\texttt{site\_manager\_assignments} & \texttt{assignment\_id int NN}, \texttt{site\_id int NN}, \texttt{user\_id int NN}, \texttt{assigned\_at timestamptz NN} & PK; sites/users FK; user\_id UNIQUE; (site\_id,user\_id) UNIQUE\\
+\texttt{work\_stages} & \texttt{stage\_id int NN}, \texttt{site\_id int NN}, 명칭·유형 \texttt{varchar NN}, 계획/실제일 \texttt{date}, 상태 \texttt{varchar NN}, \texttt{progress\_percent numeric(5,2) NN}, 설명 \texttt{text N} & PK; sites FK; (site\_id,stage\_name) UNIQUE; 날짜·상태·0--100 CHECK\\
+\texttt{drawings} & \texttt{drawing\_id int NN}, \texttt{stage\_id int NN}, 번호·제목·경로 \texttt{varchar NN}, 형식 \texttt{varchar N}, 버전 \texttt{int NN}, 업로더 \texttt{int NN}, 시간 NN, 설명 N & PK; work\_stages/users FK; (stage\_id,drawing\_no) UNIQUE; version $>$ 0\\
+\texttt{materials} & \texttt{material\_id int NN}, 코드·명칭 \texttt{varchar NN}, 분류 \texttt{varchar N}, 단위 \texttt{varchar NN}, 설명 \texttt{text N} & PK; material\_code UNIQUE\\
+\texttt{inventory\_locations} & \texttt{location\_id int NN}, \texttt{location\_type varchar NN}, \texttt{site\_id int N}, 명칭 \texttt{varchar NN}, 설명 \texttt{text N} & PK; sites FK; site\_id UNIQUE; 중앙 1개 partial UNIQUE; 유형별 site\_id NULL 규칙 CHECK\\
+\texttt{inventory\_balances} & \texttt{balance\_id int NN}, \texttt{location\_id int NN}, \texttt{material\_id int NN}, \texttt{quantity numeric(14,2) NN}, \texttt{last\_updated timestamptz NN} & PK; locations/materials FK; (location\_id,material\_id) UNIQUE; quantity $\ge$ 0 CHECK\\
+\texttt{stage\_material\_plans} & \texttt{plan\_id int NN}, \texttt{stage\_id int NN}, \texttt{material\_id int NN}, \texttt{planned\_qty numeric NN}, \texttt{notes text N} & PK; stages/materials FK; (stage\_id,material\_id) UNIQUE; qty $>$ 0 CHECK\\
+\texttt{material\_transactions} & \texttt{tx\_id int NN}, 유형·상태 \texttt{varchar NN}, 출발/도착 위치·공정 \texttt{int N}, 자재·요청자 \texttt{int NN}, 승인자 \texttt{int N}, 수량 \texttt{numeric NN}, 시간 NN, 메모 N & PK; locations/stages/materials/users FK; 유형·상태·수량 CHECK\\
+\texttt{material\_requests} & \texttt{request\_id int NN}, 요청자·현장·공정·자재 \texttt{int NN}, 출발지 \texttt{int N}, 수량 \texttt{numeric NN}, 유형·상태 \texttt{varchar NN}, 시간 NN, 완료시간·메모 N & PK; users/sites/stages/materials/locations FK; 유형·상태·수량 CHECK\\
+\texttt{material\_request\_allocations} & \texttt{allocation\_id int NN}, 요청·출발지 \texttt{int NN}, 수량 \texttt{numeric NN}, 상태 \texttt{varchar NN}, 처리자 \texttt{int N}, 시간 NN/완료시간 N & PK; requests/locations/users FK; (request\_id,source\_location\_id) UNIQUE; 상태·수량 CHECK\\
+\texttt{material\_request\_actions} & \texttt{action\_id int NN}, 요청·행위자 \texttt{int NN}, 행위 \texttt{varchar NN}, 시간 NN, 메모 N & PK; requests/users FK; action\_type CHECK\\
+\texttt{central\_procurement\_requests} & \texttt{procurement\_request\_id int NN}, 요청자·현장·공정·자재 \texttt{int NN}, 수량 \texttt{numeric NN}, 상태 \texttt{varchar NN}, 메모 N, 시간 NN, 처리자·거래 FK·완료시간 N & PK; users/sites/stages/materials/transactions FK; 상태·수량 CHECK\\
+\texttt{manager\_material\_transfer\_requests} & \texttt{manager\_transfer\_request\_id int NN}, 요청자·현장·출발/도착지·자재 \texttt{int NN}, 수량 NN, 상태 NN, 메모 N, 시간 NN, 처리자·완료시간 N & PK; users/sites/locations/materials FK; 상태·수량·출발지$\ne$도착지 CHECK\\
+\texttt{notifications} & \texttt{notification\_id int NN}, 수신자 \texttt{int NN}, 행위자·요청 \texttt{int N}, 유형·제목 \texttt{varchar NN}, 메시지 \texttt{text NN}, 읽음 \texttt{boolean NN}, 시간 NN/읽은시간 N & PK; users/material\_requests FK\\
+\texttt{equipment} & \texttt{equipment\_id int NN}, 자산코드·명칭·분류·유형 \texttt{varchar NN}, 상태 NN, 현재위치 \texttt{int NN}, 설명 N & PK; asset\_code UNIQUE; locations FK; 분류·상태 CHECK\\
+\texttt{equipment\_transfer\_requests} & \texttt{transfer\_request\_id int NN}, 장비·요청현장·출발/도착지·요청자 \texttt{int NN}, 확인자 \texttt{int N}, 상태 NN, 시간 NN/완료시간·메모 N & PK; equipment/sites/locations/users FK; 상태·출발지$\ne$도착지 CHECK\\
+\texttt{stage\_equipment\_plans} & \texttt{plan\_id int NN}, 공정 \texttt{int NN}, 장비유형·분류 \texttt{varchar NN}, 수량 \texttt{int NN}, 메모 N & PK; stages FK; (stage\_id,type,category) UNIQUE; 분류·수량 CHECK\\
+\texttt{heavy\_equipment\_reservations} & \texttt{reservation\_id int NN}, 장비·공정 \texttt{int NN}, 시작/종료일 NN, 상태 NN, 요청자 NN, 승인자·반납일·사유·메모 N & PK; equipment/stages/users FK; 날짜·상태 CHECK; GiST 기간 EXCLUDE\\
+\texttt{tool\_rentals} & \texttt{rental\_id int NN}, 장비·공정·대여자 \texttt{int NN}, 대여시간 NN, 반납시간·메모 N & PK; equipment/stages/users FK; 반납시간 $\ge$ 대여시간 CHECK; 열린 대여 partial UNIQUE\\
+\texttt{workers} & \texttt{worker\_id int NN}, 사용자·현장 \texttt{int NN}, 코드·명칭·직종 \texttt{varchar NN}, 전화 \texttt{varchar N}, 가용 \texttt{boolean NN}, 메모 N & PK; users/sites FK; user\_id·worker\_code UNIQUE\\
+\texttt{worker\_equipment\_requests} & \texttt{tool\_request\_id int NN}, Worker·공정·도착지 \texttt{int NN}, 장비명 \texttt{varchar NN}, 선택 장비/출발지/처리자 \texttt{int N}, 상태 NN, 사유 NN, 반려사유 N, 시간 NN/완료시간 N & PK; users/stages/equipment/locations FK; 상태·출발지$\ne$도착지 CHECK\\
+\texttt{stage\_worker\_plans} & \texttt{plan\_id int NN}, 공정 \texttt{int NN}, 직종 \texttt{varchar NN}, 인원 \texttt{int NN}, 메모 N & PK; stages FK; (stage\_id,trade) UNIQUE; count $>$ 0 CHECK\\
+\texttt{worker\_assignments} & \texttt{assignment\_id int NN}, Worker·공정·배정자 \texttt{int NN}, 시작/종료일 NN, 상태 NN, 메모 N & PK; workers/stages/users FK; 날짜·상태 CHECK; GiST 기간 EXCLUDE\\
+\bottomrule
+\end{longtable}
+\normalsize
+
 \subsection{정규화와 무결성}
-스키마는 제3정규형(3NF)을 따른다. 사용자, 현장 소속, 공정, 자재, 창고, 현재고, 거래, 요청, 알림을 별도 관계로 분리했다. 현재고는 거래 이력 집계 성능을 위한 관계이며, 변경 시 거래 이력과 같은 트랜잭션에서 갱신한다.
+스키마는 제3정규형(3NF)을 따른다. 사용자, 현장 소속, 공정, 자재, 창고, 현재고, 거래, 요청, 알림을 별도 관계로 분리했다. 각 비키 속성은 해당 테이블의 키에만 종속하며, 자재명·현장명처럼 다른 엔터티에 종속하는 값은 거래·요청 테이블에 중복 저장하지 않고 FK로 참조한다. \texttt{inventory\_balances}는 거래 이력 집계를 매번 수행하지 않기 위한 현재고 관계이며, 재고 변경 시 \texttt{material\_transactions} 기록과 같은 트랜잭션에서 함께 갱신한다.
 \begin{Verbatim}
 CREATE TABLE inventory_balances (
   balance_id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -154,6 +194,17 @@ RETURNING quantity;
 \end{Verbatim}
 이 조건부 갱신은 음수 재고를 방지한다. \texttt{idx\_material\_allocation\_source\_pending}, \texttt{idx\_procurement\_pending}, \texttt{idx\_mat\_tx\_search}, \texttt{uq\_tool\_open\_rental}은 대기 배정, 입고 요청, 거래 이력, 열린 대여 조회를 지원한다.
 
+\subsection{EXPLAIN ANALYZE 검증}
+인덱스의 실제 사용 여부는 시드 데이터를 적용한 PostgreSQL 16 개발 DB에서 다음 질의로 확인한다. \texttt{status='PENDING\_ADMIN'} 행이 충분히 쌓인 환경에서는 \texttt{idx\_procurement\_pending(status, created\_at DESC)}가 후보가 된다. 단, 현재 시드 데이터는 행 수가 작으므로 PostgreSQL 비용 추정에 따라 Sequential Scan이 선택될 수 있으며, 이는 인덱스 정의 오류를 뜻하지 않는다.
+\begin{Verbatim}
+EXPLAIN (ANALYZE, BUFFERS)
+SELECT procurement_request_id, material_id, requested_qty, created_at
+FROM central_procurement_requests
+WHERE status = 'PENDING_ADMIN'
+ORDER BY created_at DESC;
+\end{Verbatim}
+실제 실행 환경의 계획 전문, 실행 시간, Scan 유형은 제출 직전 개발 DB에서 실행한 결과로 채운다. 본 보고서 작성 환경에는 DB 접속 정보가 없어 결과를 임의로 기재하지 않았다.
+
 \subsection{SQL 인젝션 방지}
 psycopg의 \texttt{\%s} 매개변수 바인딩을 사용한다.
 \begin{Verbatim}
@@ -162,22 +213,29 @@ cur.execute("SELECT material_id FROM materials WHERE material_code=%s", (materia
 사용자 입력을 SQL 문자열에 직접 연결하지 않는다.
 
 \section{트랜잭션과 동시성}
-중앙 부족분 입고 처리에서는 요청 잠금, \texttt{RECEIPT}, 자동 \texttt{DISPATCH}, 요청 완료, 알림을 하나의 트랜잭션으로 처리한다. 분할 조달 타 현장 수령에서는 배정·출발 공정·출발 재고를 \texttt{FOR UPDATE}로 잠그고 잔여 계획과 다른 예약 수량을 재검증한다. PostgreSQL 기본 \texttt{READ COMMITTED}에서 조건부 재고 차감과 행 잠금을 사용해 갱신 손실을 막는다. 잠금 순서는 공정 ID 오름차순 후 재고 행으로 통일하며, 오류 시 psycopg 트랜잭션은 커밋되지 않는다.
+\subsection{트랜잭션 범위와 격리 수준}
+중앙 부족분 입고 처리에서는 요청 잠금, \texttt{RECEIPT}, 자동 \texttt{DISPATCH}, 요청 완료, 알림을 하나의 트랜잭션으로 처리한다. 분할 조달 타 현장 수령에서는 배정·출발 공정·출발 재고를 \texttt{FOR UPDATE}로 잠그고 잔여 계획과 다른 예약 수량을 재검증한다. 별도 격리 수준을 지정하지 않아 PostgreSQL 기본 \texttt{READ COMMITTED}를 사용한다. 이 수준은 각 SQL 문이 최신 커밋 데이터를 읽도록 하면서도, 행 잠금과 조건부 갱신을 결합할 수 있어 웹 요청 단위의 짧은 재고 처리에 적합하다.
+
+\subsection{갱신 손실·교착 상태·롤백}
+재고 차감은 \texttt{quantity >= 요청수량} 조건을 포함한 \texttt{UPDATE ... RETURNING} 또는 잠긴 재고 행에서 수행한다. 따라서 동시에 같은 재고를 처리해도 한 트랜잭션이 먼저 반영된 뒤 후속 트랜잭션은 최신 수량을 검증하며, 부족하면 \texttt{ConflictError}로 HTTP 409을 반환한다. 교착 상태 예방을 위해 여러 행을 잠글 때 공정 ID 오름차순 후 재고 행 순서로 잠금 순서를 통일한다. 그럼에도 PostgreSQL이 교착 상태를 감지하면 해당 트랜잭션은 SQLSTATE \texttt{40P01} 오류와 함께 롤백된다. 현재 API는 성공하지 않은 요청을 커밋하지 않으며, 운영 환경에서는 \texttt{40P01}을 제한된 횟수로 재시도하는 정책을 추가할 수 있다. \texttt{with connect()} 블록에서 예외가 발생하면 psycopg는 트랜잭션을 커밋하지 않으므로, 재고·거래·요청 상태가 함께 롤백된다.
 
 \section{테스트 결과}
-\begin{center}\small\begin{tabularx}{\linewidth}{l l X X c}\toprule
-ID & 요구사항 & 입력 & 기대·실제 결과 & 통과\\\midrule
-TEST-01 & 역할 제약 & 두 번째 ADMIN 생성 & UNIQUE 위반으로 생성 거부 & O\\
-TEST-02 & 중앙 불출 & Worker 요청 후 Manager 승인 & 현장 재고·DISPATCH 거래 생성 & O\\
-TEST-03 & 장비 이관 & B Manager 불출, A Manager 수령 & A 현장 AVAILABLE, 완료 이력 & O\\
-TEST-04 & 권한 검증 & Worker가 Manager 승인 API 호출 & HTTP 403 & O\\
-TEST-05 & 동시성 & 중앙 재고 동시 불출 & 하나 성공, 하나 Conflict & O\\
-TEST-06 & 분할 조달 & 중앙 31 + B 현장 69 배정 & 상위 요청 COMPLETED & O\\\bottomrule
+\subsection{자동 테스트}
+통합 테스트는 \texttt{pytest -q src/tests/test\_integration.py}로 실행하며, 테스트 시작 시 개발 DB에 스키마와 시드 데이터를 다시 적용한다. 코드에는 23개 테스트가 포함되어 있다. 본 문서 수정 시점에는 별도 개발 DB 접속 정보가 제공되지 않아 실행 결과를 임의로 통과 처리하지 않았다. 제출 전 실제 실행 출력으로 ``실제 결과''와 ``통과 여부''를 \texttt{docs/ConstructionGearPlan\_spec.xlsx} Test 시트 및 아래 표에 동일하게 반영해야 한다.
+
+\begin{center}\small\begin{tabularx}{\linewidth}{l X X X c}\toprule
+상황 & 실행 방법 & 기대 결과 & 실제 결과 & 통과\\\midrule
+정상 실행 & Worker 요청 후 Manager 승인 & 요청 \texttt{COMPLETED}, 현장 재고와 \texttt{DISPATCH} 거래 생성 & 개발 DB 실행 필요 & 미확인\\
+동시 트랜잭션 & \texttt{-k concurrent\_admin\_dispatch} & 하나 성공, 하나 \texttt{ConflictError}/HTTP 409 & 개발 DB 실행 필요 & 미확인\\
+잘못된 입력 & 요청량보다 작은 \texttt{received\_qty} 제출 & HTTP 400, 재고·거래·요청 상태 변경 없음 & 개발 DB 실행 필요 & 미확인\\
+중단과 롤백 & \texttt{-k transfer\_final\_confirmation} & HTTP 409, 출발·도착 재고와 요청 상태 유지 & 개발 DB 실행 필요 & 미확인\\\bottomrule
 \end{tabularx}\end{center}
-통합 테스트는 \texttt{pytest -q src/tests/test\_integration.py}로 실행하며, 최근 실행에서 23개 테스트가 통과했다. 테스트는 개발 DB에 스키마와 시드 데이터를 다시 적용한다.
+
+\subsection{실행 결과 기록 방법}
+정상 실행은 Worker 자재 요청, Manager 승인, 재고·거래 조회 순으로 시연한다. 동시성은 두 스레드가 중앙 재고를 동시에 불출하는 자동 테스트로 검증한다. 잘못된 입력은 중앙 입고 요청에 \texttt{received\_qty < requested\_qty}를 전송하고, 중단·롤백은 최종 이관 직전에 출발 현장의 잔여 계획량이 부족하게 만들어 검증한다. 실제 실행 후 HTTP 상태, 변경 전후 재고, 거래 행 수를 캡처하거나 표에 기록한다.
 
 \section{결론}
-Construction GearPlan은 중앙·현장 재고, 공정 계획, 장비·인력 배정, 역할 기반 승인 절차를 PostgreSQL 제약과 트랜잭션으로 통합했다. 향후에는 공급처 마스터, 대규모 데이터의 EXPLAIN ANALYZE 비교, 화면 캡처와 시연 동영상을 추가할 수 있다.
+Construction GearPlan은 중앙·현장 재고, 공정 계획, 장비·인력 배정, 역할 기반 승인 절차를 PostgreSQL 제약과 트랜잭션으로 통합했다. 향후에는 공급처 마스터, 대규모 데이터에서의 EXPLAIN ANALYZE 성능 비교, 교착 상태 자동 재시도, 화면 캡처를 추가할 수 있다.
 
 \appendix
 \section{저장소와 시연 동영상}
