@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Construction GearPlan — ERD 관계도</title><script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script><style>body{font-family:system-ui,"Malgun Gothic",sans-serif;margin:2rem auto;max-width:1440px;padding:0 1rem;color:#172033;line-height:1.55}h1,h2{color:#1d4ed8}h3{margin-top:2rem;color:#1e3a8a}.diagram{overflow:auto;border:1px solid #cbd5e1;padding:0 1rem;margin:1rem 0}.entity{border-top:2px solid #bfdbfe;padding-top:.25rem}table{border-collapse:collapse;width:100%;margin:.75rem 0}th,td{border:1px solid #cbd5e1;padding:.5rem;text-align:left;vertical-align:top}th{background:#eff6ff}code{white-space:pre-wrap;overflow-wrap:anywhere;background:#f1f5f9;padding:.08rem .25rem}.note{background:#eff6ff;border-left:4px solid #2563eb;padding:1rem}li{margin:.35rem 0}</style></head><body><h1>Construction GearPlan — ERD 관계도</h1><p class="note">25개 실제 테이블의 FK 관계를 도메인별로 나눠 읽기 쉽게 표시했다. 관계 라벨은 자식 FK 컬럼명이다.</p><section class="diagram"><h3>현장·공정·도면</h3><pre class="mermaid">erDiagram
+  sites o|--o| inventory_locations : site_id
+  sites ||--o{ site_manager_assignments : site_id
+  users ||--o| site_manager_assignments : user_id
+  sites ||--o{ work_stages : site_id
+  work_stages ||--o{ drawings : stage_id
+  users ||--o{ drawings : uploaded_by</pre></section>
+
+<section class="diagram"><h3>재고·자재 거래</h3><pre class="mermaid">erDiagram
+  inventory_locations ||--o{ inventory_balances : location_id
+  materials ||--o{ inventory_balances : material_id
+  work_stages ||--o{ stage_material_plans : stage_id
+  materials ||--o{ stage_material_plans : material_id
+  inventory_locations o|--o{ material_transactions : from_location_id
+  inventory_locations o|--o{ material_transactions : to_location_id
+  work_stages o|--o{ material_transactions : stage_id
+  materials ||--o{ material_transactions : material_id
+  users ||--o{ material_transactions : requested_by
+  users o|--o{ material_transactions : approved_by</pre></section>
+
+<section class="diagram"><h3>자재 요청 흐름·알림</h3><pre class="mermaid">erDiagram
+  users ||--o{ material_requests : requester_user_id
+  sites ||--o{ material_requests : requester_site_id
+  work_stages ||--o{ material_requests : stage_id
+  materials ||--o{ material_requests : material_id
+  inventory_locations o|--o{ material_requests : source_location_id
+  material_requests ||--o{ material_request_allocations : request_id
+  inventory_locations ||--o{ material_request_allocations : source_location_id
+  users o|--o{ material_request_allocations : source_approved_by
+  users o|--o{ material_request_allocations : received_by
+  material_requests ||--o{ material_request_actions : request_id
+  users ||--o{ material_request_actions : actor_user_id
+  users ||--o{ central_procurement_requests : requester_user_id
+  sites ||--o{ central_procurement_requests : requester_site_id
+  work_stages ||--o{ central_procurement_requests : stage_id
+  materials ||--o{ central_procurement_requests : material_id
+  users o|--o{ central_procurement_requests : fulfilled_by
+  material_transactions o|--o{ central_procurement_requests : receipt_tx_id
+  material_transactions o|--o{ central_procurement_requests : dispatch_tx_id
+  users ||--o{ manager_material_transfer_requests : requester_user_id
+  sites ||--o{ manager_material_transfer_requests : requester_site_id
+  inventory_locations ||--o{ manager_material_transfer_requests : source_location_id
+  inventory_locations ||--o{ manager_material_transfer_requests : destination_location_id
+  materials ||--o{ manager_material_transfer_requests : material_id
+  users o|--o{ manager_material_transfer_requests : source_approved_by
+  users o|--o{ manager_material_transfer_requests : received_by
+  users ||--o{ notifications : recipient_user_id
+  users o|--o{ notifications : actor_user_id
+  material_requests o|--o{ notifications : request_id</pre></section>
+
+<section class="diagram"><h3>장비 계획·대여·이관</h3><pre class="mermaid">erDiagram
+  inventory_locations ||--o{ equipment : current_location_id
+  equipment ||--o{ equipment_transfer_requests : equipment_id
+  sites ||--o{ equipment_transfer_requests : requester_site_id
+  inventory_locations ||--o{ equipment_transfer_requests : source_location_id
+  inventory_locations ||--o{ equipment_transfer_requests : destination_location_id
+  users ||--o{ equipment_transfer_requests : requested_by
+  users o|--o{ equipment_transfer_requests : source_confirmed_by
+  work_stages ||--o{ stage_equipment_plans : stage_id
+  equipment ||--o{ heavy_equipment_reservations : equipment_id
+  work_stages ||--o{ heavy_equipment_reservations : stage_id
+  users ||--o{ heavy_equipment_reservations : requested_by
+  users o|--o{ heavy_equipment_reservations : approved_by
+  equipment ||--o{ tool_rentals : equipment_id
+  work_stages ||--o{ tool_rentals : stage_id
+  users ||--o{ tool_rentals : rented_by</pre></section>
+
+<section class="diagram"><h3>인력·작업자 장비 요청</h3><pre class="mermaid">erDiagram
+  users ||--o| workers : user_id
+  sites ||--o{ workers : site_id
+  users ||--o{ worker_equipment_requests : worker_user_id
+  work_stages ||--o{ worker_equipment_requests : stage_id
+  equipment o|--o{ worker_equipment_requests : selected_equipment_id
+  inventory_locations o|--o{ worker_equipment_requests : selected_source_location_id
+  inventory_locations ||--o{ worker_equipment_requests : destination_location_id
+  users o|--o{ worker_equipment_requests : manager_approved_by
+  users o|--o{ worker_equipment_requests : source_confirmed_by
+  users o|--o{ worker_equipment_requests : admin_approved_by
+  work_stages ||--o{ stage_worker_plans : stage_id
+  workers ||--o{ worker_assignments : worker_id
+  work_stages ||--o{ worker_assignments : stage_id
+  users ||--o{ worker_assignments : assigned_by</pre></section><h2>DB 제약과 애플리케이션 규칙의 구분</h2><ul><li><code>central_procurement_requests.receipt_tx_id</code>와 <code>dispatch_tx_id</code>는 각각 <code>material_transactions(tx_id)</code>를 참조하는 nullable FK다. DDL은 전자가 <code>RECEIPT</code>, 후자가 <code>DISPATCH</code>인지, 거래 내용이 요청과 일치하는지, 완료 시 두 값이 반드시 존재하는지 보장하지 않는다. 그 의미와 처리 순서는 애플리케이션 규칙이다.</li><li><code>equipment_transfer_requests</code>에서 DDL이 보장하는 것은 FK, 열거 상태값, <code>CHECK(source_location_id&lt;&gt;destination_location_id)</code>다. <code>SMALL_TOOL</code>, <code>AVAILABLE</code>, 타 현장 여부, Manager 권한과 상태 전이는 애플리케이션 규칙이다.</li></ul><script>mermaid.initialize({startOnLoad:true,securityLevel:"strict"});</script></body></html>

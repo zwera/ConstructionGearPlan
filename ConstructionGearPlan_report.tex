@@ -1,0 +1,160 @@
+% !TEX program = xelatex
+\documentclass[11pt,a4paper]{article}
+\usepackage{iftex}
+\ifXeTeX\else\errmessage{Compile with XeLaTeX}\fi
+\usepackage[hangul]{kotex}
+\IfFontExistsTF{Noto Serif CJK KR}{\setmainhangulfont{Noto Serif CJK KR}\setsanshangulfont{Noto Sans CJK KR}}{}
+\usepackage[margin=24mm]{geometry}
+\usepackage{booktabs,tabularx,longtable,fvextra,xcolor}
+\usepackage[hidelinks]{hyperref}
+\fvset{frame=single,framesep=2mm,fontsize=\small,breaklines=true}
+\title{데이터베이스체제 텀프로젝트 최종 보고서\\[5pt]\large Construction GearPlan: 다중 건설 현장 통합 관리 시스템}
+\author{Construction GearPlan \quad 김준성 (2021112070)}
+\date{2026년 12월}
+\begin{document}
+\maketitle
+\tableofcontents
+\clearpage
+
+\section{개요}
+\subsection{주제와 목적}
+Construction GearPlan은 여러 건설 현장의 공정, 자재, 장비, 작업자 및 승인 업무를 역할별로 관리하는 Flask와 PostgreSQL 기반 시스템이다. 중앙 창고와 현장 창고를 분리해 현재고와 거래 이력을 관리하며, Worker 자재 요청은 중앙과 여러 현장 출발지로 분할 조달할 수 있다. SITE\_MANAGER는 공정·계획·조달·이관을 처리하고 ADMIN은 중앙 부족분 입고, 중앙 출발 장비 요청, 중장비 예약을 관리한다. 재고와 장비 위치 변경은 데이터베이스 트랜잭션 안에서 처리한다.
+
+\subsection{주요 기능}
+\begin{itemize}
+\item Worker 자재명 검색, 자재 사용, 중앙·다중 현장 분할 조달 요청
+\item 중앙 재고 부족 입고 요청과 ADMIN의 입고 후 자동 현장 불출
+\item Manager 간 자재·소형 장비 이관 및 Worker 외부 장비 요청
+\item 중장비 기간 예약, 소형 장비 대여·반납, 공정 진척과 자원 계획
+\item 역할·현장 소속·요청 상태에 따른 승인 화면과 알림 라우팅
+\end{itemize}
+
+\subsection{실행 환경}
+\begin{center}\begin{tabular}{ll}\toprule
+항목 & 내용\\\midrule
+DBMS & PostgreSQL 16 + \texttt{btree\_gist}\\
+언어 & Python 3.12\\
+프레임워크 & Flask 3, psycopg 3\\
+프론트엔드 & HTML5, CSS3, JavaScript\\
+웹 주소 & \texttt{http://127.0.0.1:60125}\\\bottomrule
+\end{tabular}\end{center}
+
+\section{요구사항과 사용자 시나리오}
+\subsection{요구사항}
+\begin{center}\begin{tabularx}{\linewidth}{l X l}\toprule
+ID & 요구사항 & 관련 기능\\\midrule
+REQ-01 & ADMIN, SITE\_MANAGER, WORKER 역할과 현장 소속에 따른 접근 권한을 관리한다. & FEAT-01\\
+REQ-02 & Worker 자재 요청을 중앙 및 여러 타 현장 출발지로 분할 조달한다. & FEAT-02\\
+REQ-03 & 중앙 재고 부족 Manager 요청을 ADMIN 입고 요청과 자동 불출로 처리한다. & FEAT-03\\
+REQ-04 & Manager 간 자재·장비 이관을 출발 승인과 도착 수령으로 처리한다. & FEAT-04\\
+REQ-05 & 소형 장비 대여·외부 장비 요청·중장비 예약을 관리한다. & FEAT-05\\
+REQ-06 & 행 잠금, 제약조건, 매개변수 바인딩으로 무결성과 동시성을 보장한다. & FEAT-06\\\bottomrule
+\end{tabularx}\end{center}
+
+\subsection{사용자 시나리오}
+\paragraph{시나리오 1: Worker 자재 요청과 분할 조달}
+Worker가 자재명으로 \texttt{MAT-PIPE}를 검색해 100m를 요청한다. A Manager는 중앙 창고 31m와 B 현장 69m를 배정한다. 중앙분은 즉시 불출되고 B 현장분은 B Manager 불출 승인과 A Manager 수령 확인 후 이관된다. 모든 배정이 완료되면 상위 Worker 요청은 \texttt{COMPLETED}가 된다.
+
+\paragraph{시나리오 2: 중앙 재고 부족 입고 요청}
+A Manager의 중앙 직접 요청에 재고가 부족하면 \texttt{central\_procurement\_requests}에 \texttt{PENDING\_ADMIN} 요청이 생성된다. ADMIN이 요청량 이상을 입고하면 중앙 \texttt{RECEIPT}와 현장 \texttt{DISPATCH}를 같은 트랜잭션으로 처리한다.
+
+\paragraph{시나리오 3: 예외 상황 --- 동시 불출과 최종 재검증}
+두 요청이 같은 중앙 재고를 동시에 불출하려 하면 하나만 행 잠금을 획득한다. 후속 요청은 최신 재고를 확인하고 부족하면 HTTP 409으로 끝난다. 타 현장 수령 시에도 출발 재고, 미완료 공정 잔여량, 다른 예약 수량을 다시 검증해 부족하면 거래와 재고를 변경하지 않는다.
+
+\subsection{사용자--응용 프로그램--DB 흐름}
+\begin{Verbatim}
+Worker 요청 → A Manager 조달 계획 → 중앙 즉시 불출
+                              └→ B Manager 불출 승인 → A Manager 수령
+                                                        → PostgreSQL TRANSFER
+ADMIN 입고 처리 → PostgreSQL RECEIPT + DISPATCH → 요청 현장 자동 불출
+\end{Verbatim}
+
+\section{데이터베이스 설계}
+\subsection{ERD}
+전체 ERD는 제출물의 \texttt{docs/ConstructionGearPlan\_erd.md}와 HTML ERD 산출물에 포함했다. 핵심 관계는 다음과 같다.
+\begin{Verbatim}
+users ──< site_manager_assignments >── sites ──< work_stages
+workers ──< worker_assignments >── work_stages
+materials ──< inventory_balances >── inventory_locations
+material_requests ──< material_request_allocations
+material_transactions ── materials, inventory_locations, work_stages, users
+equipment ──< tool_rentals / heavy_equipment_reservations / equipment_transfer_requests
+\end{Verbatim}
+
+\subsection{테이블 구성}
+\begin{center}\small\begin{tabularx}{\linewidth}{l X l X}\toprule
+테이블 & 설명 & 기본키 & 주요 제약조건\\\midrule
+\texttt{users} & 계정과 역할 & user\_id & username UNIQUE, ADMIN partial UNIQUE\\
+\texttt{sites}, \texttt{work\_stages} & 현장과 공정 & site\_id, stage\_id & 현장별 단계명 UNIQUE, 날짜·진척률 CHECK\\
+\texttt{materials}, \texttt{inventory\_balances} & 자재 마스터와 현재고 & material\_id, balance\_id & 자재 코드 UNIQUE, 위치·자재 UNIQUE, 수량 CHECK\\
+\texttt{material\_requests}, \texttt{material\_request\_allocations} & Worker 요청과 출발지별 배정 & request\_id, allocation\_id & 요청·출발지 UNIQUE, 배정 수량 CHECK\\
+\texttt{central\_procurement\_requests} & 중앙 부족분 입고 요청 & procurement\_request\_id & 상태 CHECK, 거래 FK\\
+\texttt{manager\_material\_transfer\_requests} & Manager 직접 자재 이관 & manager\_transfer\_request\_id & 출발·도착 불일치 CHECK\\
+\texttt{equipment}, \texttt{tool\_rentals} & 장비와 대여 이력 & equipment\_id, rental\_id & 자산 코드 UNIQUE, 열린 대여 partial UNIQUE\\
+\texttt{heavy\_equipment\_reservations} & 중장비 기간 예약 & reservation\_id & GiST EXCLUDE 기간 중복 방지\\
+\texttt{worker\_assignments} & Worker 공정 기간 배정 & assignment\_id & GiST EXCLUDE 기간 중복 방지\\\bottomrule
+\end{tabularx}\end{center}
+
+\subsection{정규화와 무결성}
+스키마는 제3정규형(3NF)을 따른다. 사용자, 현장 소속, 공정, 자재, 창고, 현재고, 거래, 요청, 알림을 별도 관계로 분리했다. 현재고는 거래 이력 집계 성능을 위한 관계이며, 변경 시 거래 이력과 같은 트랜잭션에서 갱신한다.
+\begin{Verbatim}
+CREATE TABLE inventory_balances (
+  balance_id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  location_id integer NOT NULL REFERENCES inventory_locations(location_id),
+  material_id integer NOT NULL REFERENCES materials(material_id),
+  quantity numeric(14,2) NOT NULL DEFAULT 0 CHECK (quantity >= 0),
+  UNIQUE (location_id, material_id)
+);
+\end{Verbatim}
+
+\section{질의와 인덱스}
+\subsection{기능--함수--질의 대응}
+\begin{center}\begin{tabularx}{\linewidth}{l l l X}\toprule
+기능 & 함수 & 질의 & 설명\\\midrule
+FEAT-02 & \texttt{create\_material\_request\_allocations} & QRY-02--QRY-04 & 출발지별 배정 합계·가용량 검증\\
+FEAT-03 & \texttt{fulfill\_procurement\_request} & QRY-05--QRY-07 & 중앙 입고와 자동 현장 불출\\
+FEAT-04 & \texttt{receive\_manager\_material\_transfer} & QRY-08 & 출발 재고와 잔여 계획 재검증\\
+FEAT-05 & \texttt{confirm\_equipment\_transfer\_source} & QRY-09 & Manager 장비 불출 확인\\\bottomrule
+\end{tabularx}\end{center}
+
+\subsection{주요 질의와 인덱스}
+\begin{Verbatim}
+UPDATE inventory_balances
+SET quantity = quantity - %s, last_updated = now()
+WHERE location_id = %s AND material_id = %s AND quantity >= %s
+RETURNING quantity;
+\end{Verbatim}
+이 조건부 갱신은 음수 재고를 방지한다. \texttt{idx\_material\_allocation\_source\_pending}, \texttt{idx\_procurement\_pending}, \texttt{idx\_mat\_tx\_search}, \texttt{uq\_tool\_open\_rental}은 대기 배정, 입고 요청, 거래 이력, 열린 대여 조회를 지원한다.
+
+\subsection{SQL 인젝션 방지}
+psycopg의 \texttt{\%s} 매개변수 바인딩을 사용한다.
+\begin{Verbatim}
+cur.execute("SELECT material_id FROM materials WHERE material_code=%s", (material_code,))
+\end{Verbatim}
+사용자 입력을 SQL 문자열에 직접 연결하지 않는다.
+
+\section{트랜잭션과 동시성}
+중앙 부족분 입고 처리에서는 요청 잠금, \texttt{RECEIPT}, 자동 \texttt{DISPATCH}, 요청 완료, 알림을 하나의 트랜잭션으로 처리한다. 분할 조달 타 현장 수령에서는 배정·출발 공정·출발 재고를 \texttt{FOR UPDATE}로 잠그고 잔여 계획과 다른 예약 수량을 재검증한다. PostgreSQL 기본 \texttt{READ COMMITTED}에서 조건부 재고 차감과 행 잠금을 사용해 갱신 손실을 막는다. 잠금 순서는 공정 ID 오름차순 후 재고 행으로 통일하며, 오류 시 psycopg 트랜잭션은 커밋되지 않는다.
+
+\section{테스트 결과}
+\begin{center}\small\begin{tabularx}{\linewidth}{l l X X c}\toprule
+ID & 요구사항 & 입력 & 기대·실제 결과 & 통과\\\midrule
+TEST-01 & 역할 제약 & 두 번째 ADMIN 생성 & UNIQUE 위반으로 생성 거부 & O\\
+TEST-02 & 중앙 불출 & Worker 요청 후 Manager 승인 & 현장 재고·DISPATCH 거래 생성 & O\\
+TEST-03 & 장비 이관 & B Manager 불출, A Manager 수령 & A 현장 AVAILABLE, 완료 이력 & O\\
+TEST-04 & 권한 검증 & Worker가 Manager 승인 API 호출 & HTTP 403 & O\\
+TEST-05 & 동시성 & 중앙 재고 동시 불출 & 하나 성공, 하나 Conflict & O\\
+TEST-06 & 분할 조달 & 중앙 31 + B 현장 69 배정 & 상위 요청 COMPLETED & O\\\bottomrule
+\end{tabularx}\end{center}
+통합 테스트는 \texttt{pytest -q src/tests/test\_integration.py}로 실행하며, 최근 실행에서 23개 테스트가 통과했다. 테스트는 개발 DB에 스키마와 시드 데이터를 다시 적용한다.
+
+\section{결론}
+Construction GearPlan은 중앙·현장 재고, 공정 계획, 장비·인력 배정, 역할 기반 승인 절차를 PostgreSQL 제약과 트랜잭션으로 통합했다. 향후에는 공급처 마스터, 대규모 데이터의 EXPLAIN ANALYZE 비교, 화면 캡처와 시연 동영상을 추가할 수 있다.
+
+\appendix
+\section{저장소와 시연 동영상}
+\begin{itemize}
+\item 저장소: 제출 시 실제 GitHub 저장소 주소로 교체
+\item 시연 동영상: 제출 시 실제 YouTube 또는 Google Drive 주소로 교체
+\end{itemize}
+\end{document}
