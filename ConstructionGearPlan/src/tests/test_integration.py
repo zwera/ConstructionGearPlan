@@ -223,3 +223,95 @@ def test_manager_can_split_worker_request_between_central_and_other_site():
     allocations=manager_a.get('/api/material-allocations').get_json(); remote=next(a for a in allocations if a['request_id']==rid and a['source_location_id']==3)
     manager_b=login(app.test_client(),'manager_b1'); assert manager_b.post(f"/api/material-allocations/{remote['allocation_id']}/approve-source").status_code==200
     manager_a=login(app.test_client(),'manager_a1'); assert manager_a.post(f"/api/material-allocations/{remote['allocation_id']}/receive").get_json()['request_status']=='COMPLETED'
+
+def create_test_transfer_equipment(asset_code):
+    with connect() as c,c.cursor() as cur:
+        cur.execute("SELECT location_id FROM inventory_locations il JOIN sites s USING(site_id) WHERE s.site_code='SITE-B'")
+        source_location_id=cur.fetchone()['location_id']
+        cur.execute("INSERT INTO equipment(asset_code,equipment_name,category,equipment_type,status,current_location_id,description) VALUES(%s,%s,'SMALL_TOOL','통합 테스트 공구','AVAILABLE',%s,'자동 테스트 전용 장비') RETURNING equipment_id",(asset_code,asset_code,source_location_id))
+        return cur.fetchone()['equipment_id']
+
+def create_pending_procurement(quantity=100000):
+    stage,material=stage_and_material()
+    manager=login(app.test_client(),'manager_a1')
+    response=manager.post('/api/manager-material-requests',json={'stage_id':stage,'material_id':material,'quantity':quantity,'notes':'자동 테스트 중앙 부족 입고'})
+    assert response.status_code==200,response.get_json()
+    data=response.get_json()
+    assert data['status']=='PENDING_ADMIN'
+    return data['procurement_request_id']
+
+def test_equipment_transfer_completion_notifies_admin_and_is_visible_to_admin():
+    equipment_id=create_test_transfer_equipment('TEST-NOTIFY-01')
+    manager_a=login(app.test_client(),'manager_a1')
+    created=manager_a.post('/api/equipment-transfers',json={'equipment_id':equipment_id,'notes':'TEST-04 알림·목록 검증'})
+    assert created.status_code==200
+    transfer_id=created.get_json()['transfer_request_id']
+    manager_b=login(app.test_client(),'manager_b1')
+    assert manager_b.post(f'/api/equipment-transfers/{transfer_id}/confirm-source').status_code==200
+    assert manager_a.post(f'/api/equipment-transfers/{transfer_id}/receive').status_code==200
+    admin=login(app.test_client(),'admin')
+    transfers=admin.get('/api/equipment-transfers')
+    assert transfers.status_code==200
+    assert any(row['transfer_request_id']==transfer_id and row['status']=='COMPLETED' for row in transfers.get_json())
+    equipment=admin.get('/api/equipment')
+    assert equipment.status_code==200
+    row=next(row for row in equipment.get_json() if row['equipment_id']==equipment_id)
+    assert row['site_id']==1 and row['status']=='AVAILABLE'
+    notifications=admin.get('/api/notifications')
+    assert notifications.status_code==200
+    assert any(row['notification_type']=='EQUIPMENT_TRANSFER_COMPLETE' for row in notifications.get_json())
+
+def test_equipment_transfer_rejects_wrong_role_or_state_without_partial_changes():
+    equipment_id=create_test_transfer_equipment('TEST-AUTH-01')
+    manager_a=login(app.test_client(),'manager_a1')
+    created=manager_a.post('/api/equipment-transfers',json={'equipment_id':equipment_id,'notes':'TEST-06 권한·상태 검증'})
+    assert created.status_code==200
+    transfer_id=created.get_json()['transfer_request_id']
+    with connect() as c,c.cursor() as cur:
+        cur.execute("SELECT status,source_confirmed_by FROM equipment_transfer_requests WHERE transfer_request_id=%s",(transfer_id,)); transfer_before=cur.fetchone()
+        cur.execute("SELECT current_location_id,status FROM equipment WHERE equipment_id=%s",(equipment_id,)); equipment_before=cur.fetchone()
+        cur.execute("SELECT count(*) AS count FROM material_transactions"); transaction_count_before=cur.fetchone()['count']
+    worker=login(app.test_client(),'worker_a1')
+    admin=login(app.test_client(),'admin')
+    assert manager_a.post(f'/api/equipment-transfers/{transfer_id}/confirm-source').status_code==403
+    assert worker.post(f'/api/equipment-transfers/{transfer_id}/confirm-source').status_code==403
+    assert manager_a.post(f'/api/equipment-transfers/{transfer_id}/receive').status_code==409
+    assert admin.post(f'/api/equipment-transfers/{transfer_id}/approve').status_code==409
+    with connect() as c,c.cursor() as cur:
+        cur.execute("SELECT status,source_confirmed_by FROM equipment_transfer_requests WHERE transfer_request_id=%s",(transfer_id,)); assert cur.fetchone()==transfer_before
+        cur.execute("SELECT current_location_id,status FROM equipment WHERE equipment_id=%s",(equipment_id,)); assert cur.fetchone()==equipment_before
+        cur.execute("SELECT count(*) AS count FROM material_transactions"); assert cur.fetchone()['count']==transaction_count_before
+
+def test_completed_procurement_api_and_ui_template_expose_transaction_ids():
+    request_id=create_pending_procurement()
+    admin=login(app.test_client(),'admin')
+    fulfilled=admin.post(f'/api/procurement-requests/{request_id}/fulfill',json={'received_qty':100000,'notes':'TEST-08 입고·불출 이력'})
+    assert fulfilled.status_code==200,fulfilled.get_json()
+    result=fulfilled.get_json()
+    assert result['receipt_tx_id'] and result['dispatch_tx_id']
+    rows=admin.get('/api/procurement-requests')
+    assert rows.status_code==200
+    row=next(row for row in rows.get_json() if row['procurement_request_id']==request_id)
+    assert row['status']=='COMPLETED' and row['receipt_tx_id']==result['receipt_tx_id'] and row['dispatch_tx_id']==result['dispatch_tx_id']
+    ui=(ROOT/'static'/'app.js').read_text(encoding='utf-8')
+    assert '입고 #${r.receipt_tx_id}<br>자동 불출 #${r.dispatch_tx_id}' in ui
+
+def test_procurement_fulfill_rejects_insufficient_quantity_and_completed_request_without_changes():
+    request_id=create_pending_procurement()
+    admin=login(app.test_client(),'admin')
+    def snapshot():
+        with connect() as c,c.cursor() as cur:
+            cur.execute('SELECT status,receipt_tx_id,dispatch_tx_id FROM central_procurement_requests WHERE procurement_request_id=%s',(request_id,)); procurement=cur.fetchone()
+            cur.execute('SELECT count(*) AS count FROM material_transactions'); transaction_count=cur.fetchone()['count']
+            cur.execute('SELECT location_id,material_id,quantity FROM inventory_balances ORDER BY location_id,material_id'); balances=cur.fetchall()
+            return procurement,transaction_count,balances
+    before=snapshot()
+    insufficient=admin.post(f'/api/procurement-requests/{request_id}/fulfill',json={'received_qty':1,'notes':'TEST-09 부족 입고'})
+    assert insufficient.status_code==400
+    assert snapshot()==before
+    completed=admin.post(f'/api/procurement-requests/{request_id}/fulfill',json={'received_qty':100000,'notes':'TEST-09 정상 입고'})
+    assert completed.status_code==200
+    before_retry=snapshot()
+    retry=admin.post(f'/api/procurement-requests/{request_id}/fulfill',json={'received_qty':100000,'notes':'TEST-09 완료 요청 재처리'})
+    assert retry.status_code==409
+    assert snapshot()==before_retry
