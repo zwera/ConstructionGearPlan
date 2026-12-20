@@ -56,6 +56,10 @@ psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f sql/seed.sql
 - 잘못된 입력: 중앙 부족분 입고 요청에서 요청 수량보다 작은 입고 수량을 입력하면 HTTP 400을 반환합니다.
 - 롤백·무결성: `.venv/bin/pytest -q src/tests/test_integration.py -k transfer_final_confirmation`로 최종 이관 재검증을 확인합니다.
 
+## 저장소
+
+[GitHub 저장소](https://github.com/zwera/ConstructionGearPlan)
+
 ## 시연 동영상
 
 [Google Drive 시연 동영상](https://drive.google.com/drive/folders/1cdBF4Ts6ag-dMj0cUgOLPmolCPoa-9_Y?usp=drive_link)

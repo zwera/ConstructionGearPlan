@@ -9,6 +9,7 @@
 \usepackage[hidelinks]{hyperref}
 \fvset{frame=single,framesep=2mm,fontsize=\small,breaklines=true}
 \newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\newcolumntype{P}[1]{>{\raggedright\arraybackslash}p{#1}}
 \title{데이터베이스체제 텀프로젝트 최종 보고서\\[5pt]\large Construction GearPlan: 다중 건설 현장 통합 관리 시스템}
 \author{Construction GearPlan \quad 김준성 (2021112070)}
 \date{2026년 12월}
@@ -57,7 +58,7 @@ REQ-06 & 행 잠금, 제약조건, 매개변수 바인딩으로 무결성과 동
 Worker가 자재명으로 \texttt{MAT-PIPE}를 검색해 100m를 요청한다. A Manager는 중앙 창고 31m와 B 현장 69m를 배정한다. 중앙분은 즉시 불출되고 B 현장분은 B Manager 불출 승인과 A Manager 수령 확인 후 이관된다. 모든 배정이 완료되면 상위 Worker 요청은 \texttt{COMPLETED}가 된다.
 
 \paragraph{시나리오 2: 중앙 재고 부족 입고 요청}
-A Manager의 중앙 직접 요청에 재고가 부족하면 \texttt{central\_procurement\_requests}에 \texttt{PENDING\_ADMIN} 요청이 생성된다. ADMIN이 요청량 이상을 입고하면 중앙 \texttt{RECEIPT}와 현장 \texttt{DISPATCH}를 같은 트랜잭션으로 처리한다.
+A Manager의 중앙 직접 요청에 재고가 부족하면 중앙 조달 요청 테이블에 \texttt{PENDING\_ADMIN} 요청이 생성된다. ADMIN이 요청량 이상을 입고하면 중앙 \texttt{RECEIPT}와 현장 \texttt{DISPATCH}를 같은 트랜잭션으로 처리한다.
 
 \paragraph{시나리오 3: 예외 상황 --- 동시 불출과 최종 재검증}
 두 요청이 같은 중앙 재고를 동시에 불출하려 하면 하나만 행 잠금을 획득한다. 후속 요청은 최신 재고를 확인하고 부족하면 HTTP 409으로 끝난다. 타 현장 수령 시에도 출발 재고, 미완료 공정 잔여량, 다른 예약 수량을 다시 검증해 부족하면 거래와 재고를 변경하지 않는다.
@@ -109,25 +110,28 @@ ERD는 도메인별로 나눈 다섯 장의 이미지로 제시한다. 전체 �
 \end{figure}
 
 \subsection{테이블 구성}
-\begin{center}\scriptsize\begin{tabularx}{\linewidth}{p{0.22\linewidth} Y p{0.18\linewidth} Y}\toprule
-테이블 & 설명 & 기본키 & 주요 제약조건\\\midrule
-\texttt{users} & 계정과 역할 & user\_id & username UNIQUE, ADMIN partial UNIQUE\\
-\texttt{sites}, \texttt{work\_stages} & 현장과 공정 & site\_id, stage\_id & 현장별 단계명 UNIQUE, 날짜·진척률 CHECK\\
-\texttt{materials}, \texttt{inventory\_balances} & 자재 마스터와 현재고 & material\_id, balance\_id & 자재 코드 UNIQUE, 위치·자재 UNIQUE, 수량 CHECK\\
-\texttt{material\_requests}, \texttt{material\_request\_allocations} & Worker 요청과 출발지별 배정 & request\_id, allocation\_id & 요청·출발지 UNIQUE, 배정 수량 CHECK\\
-\texttt{central\_procurement\_requests} & 중앙 부족분 입고 요청 & procurement\_request\_id & 상태 CHECK, 거래 FK\\
-\texttt{manager\_material\_transfer\_requests} & Manager 직접 자재 이관 & manager\_transfer\_request\_id & 출발·도착 불일치 CHECK\\
-\texttt{equipment}, \texttt{tool\_rentals} & 장비와 대여 이력 & equipment\_id, rental\_id & 자산 코드 UNIQUE, 열린 대여 partial UNIQUE\\
-\texttt{heavy\_equipment\_reservations} & 중장비 기간 예약 & reservation\_id & GiST EXCLUDE 기간 중복 방지\\
-\texttt{worker\_assignments} & Worker 공정 기간 배정 & assignment\_id & GiST EXCLUDE 기간 중복 방지\\\bottomrule
-\end{tabularx}\end{center}
-\normalsize
+\begin{center}
+\small
+\renewcommand{\arraystretch}{1.28}
+\setlength{\tabcolsep}{4pt}
+\begin{tabularx}{\linewidth}{P{0.18\linewidth} Y Y}\toprule
+도메인 & 주요 테이블 & 설계 요점\\\midrule
+사용자·현장·공정 & \texttt{users}, \texttt{sites}, \texttt{work\_stages} & 역할·현장 소속을 분리하고, 현장별 공정명·날짜·진척률을 제약조건으로 관리한다.\\
+자재·재고 & \texttt{materials}, \texttt{inventory\_}\allowbreak\texttt{locations}, \texttt{inventory\_}\allowbreak\texttt{balances} & 자재 마스터와 위치별 현재고를 분리하며, 위치·자재 조합의 중복과 음수 재고를 막는다.\\
+자재 요청·조달 & \texttt{material\_}\allowbreak\texttt{requests}, \texttt{material\_request\_}\allowbreak\texttt{allocations}, 중앙 조달 요청 & 요청별 출발지 배정, 상태 전이, 수량 검증과 거래 이력을 관리한다.\\
+장비·대여·이관 & \texttt{equipment}, \texttt{tool\_}\allowbreak\texttt{rentals}, 장비 이관 요청 & 자산 코드를 유일하게 관리하고, 열린 대여와 출발·도착 상태를 검증한다.\\
+예약·인력 & 중장비 예약, \texttt{worker\_}\allowbreak\texttt{assignments}, 공정별 계획 & GiST 배제 제약으로 중장비 예약과 작업자 배정 기간의 중복을 막는다.\\\bottomrule
+\end{tabularx}
+\end{center}
 
 \subsection{컬럼·타입·NULL·제약조건 상세}
 표의 \texttt{NN}은 \texttt{NOT NULL}, \texttt{N}은 NULL 허용을 뜻한다. 괄호 안에는 주요 제약조건을 표시했다. 모든 \texttt{\_id} 기본키는 \texttt{integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY}이며, 시간 기록은 \texttt{timestamptz}이다. 이 표는 \texttt{schema.sql}과 같은 버전으로 관리한다.
 
+\begingroup
 \scriptsize
-\begin{longtable}{p{0.23\linewidth}p{0.25\linewidth}p{0.42\linewidth}}
+\renewcommand{\arraystretch}{1.22}
+\setlength{\tabcolsep}{3pt}
+\begin{longtable}{P{0.23\linewidth}P{0.25\linewidth}P{0.42\linewidth}}
 \toprule
 테이블 & 컬럼(타입, NULL) & PK·FK·UNIQUE·CHECK 등 제약조건\\\midrule
 \endfirsthead
@@ -136,35 +140,35 @@ ERD는 도메인별로 나눈 다섯 장의 이미지로 제시한다. 전체 �
 \endhead
 \texttt{users} & \texttt{user\_id int NN}, \texttt{username varchar(50) NN}, \texttt{password\_hash varchar(255) NN}, \texttt{role varchar(20) NN}, \texttt{full\_name varchar(100) NN}, \texttt{email varchar(254) N}, \texttt{created\_at timestamptz NN} & PK: user\_id; UNIQUE: username, email; CHECK: role; partial UNIQUE: ADMIN 1명\\
 \texttt{sites} & \texttt{site\_id int NN}, 코드·명칭·위치 \texttt{varchar NN}, 계획/실제일 \texttt{date}, 상태 \texttt{varchar NN}, 설명 \texttt{text N} & PK; site\_code UNIQUE; 계획 종료일 $\ge$ 시작일; 상태 CHECK\\
-\texttt{site\_manager\_assignments} & \texttt{assignment\_id int NN}, \texttt{site\_id int NN}, \texttt{user\_id int NN}, \texttt{assigned\_at timestamptz NN} & PK; sites/users FK; user\_id UNIQUE; (site\_id,user\_id) UNIQUE\\
+\texttt{site\_manager\_}\allowbreak\texttt{assignments} & \texttt{assignment\_id int NN}, \texttt{site\_id int NN}, \texttt{user\_id int NN}, \texttt{assigned\_at timestamptz NN} & PK; sites/users FK; user\_id UNIQUE; (site\_id,user\_id) UNIQUE\\
 \texttt{work\_stages} & \texttt{stage\_id int NN}, \texttt{site\_id int NN}, 명칭·유형 \texttt{varchar NN}, 계획/실제일 \texttt{date}, 상태 \texttt{varchar NN}, \texttt{progress\_percent numeric(5,2) NN}, 설명 \texttt{text N} & PK; sites FK; (site\_id,stage\_name) UNIQUE; 날짜·상태·0--100 CHECK\\
 \texttt{drawings} & \texttt{drawing\_id int NN}, \texttt{stage\_id int NN}, 번호·제목·경로 \texttt{varchar NN}, 형식 \texttt{varchar N}, 버전 \texttt{int NN}, 업로더 \texttt{int NN}, 시간 NN, 설명 N & PK; work\_stages/users FK; (stage\_id,drawing\_no) UNIQUE; version $>$ 0\\
 \texttt{materials} & \texttt{material\_id int NN}, 코드·명칭 \texttt{varchar NN}, 분류 \texttt{varchar N}, 단위 \texttt{varchar NN}, 설명 \texttt{text N} & PK; material\_code UNIQUE\\
-\texttt{inventory\_locations} & \texttt{location\_id int NN}, \texttt{location\_type varchar NN}, \texttt{site\_id int N}, 명칭 \texttt{varchar NN}, 설명 \texttt{text N} & PK; sites FK; site\_id UNIQUE; 중앙 1개 partial UNIQUE; 유형별 site\_id NULL 규칙 CHECK\\
-\texttt{inventory\_balances} & \texttt{balance\_id int NN}, \texttt{location\_id int NN}, \texttt{material\_id int NN}, \texttt{quantity numeric(14,2) NN}, \texttt{last\_updated timestamptz NN} & PK; locations/materials FK; (location\_id,material\_id) UNIQUE; quantity $\ge$ 0 CHECK\\
-\texttt{stage\_material\_plans} & \texttt{plan\_id int NN}, \texttt{stage\_id int NN}, \texttt{material\_id int NN}, \texttt{planned\_qty numeric NN}, \texttt{notes text N} & PK; stages/materials FK; (stage\_id,material\_id) UNIQUE; qty $>$ 0 CHECK\\
-\texttt{material\_transactions} & \texttt{tx\_id int NN}, 유형·상태 \texttt{varchar NN}, 출발/도착 위치·공정 \texttt{int N}, 자재·요청자 \texttt{int NN}, 승인자 \texttt{int N}, 수량 \texttt{numeric NN}, 시간 NN, 메모 N & PK; locations/stages/materials/users FK; 유형·상태·수량 CHECK\\
-\texttt{material\_requests} & \texttt{request\_id int NN}, 요청자·현장·공정·자재 \texttt{int NN}, 출발지 \texttt{int N}, 수량 \texttt{numeric NN}, 유형·상태 \texttt{varchar NN}, 시간 NN, 완료시간·메모 N & PK; users/sites/stages/materials/locations FK; 유형·상태·수량 CHECK\\
-\texttt{material\_request\_allocations} & \texttt{allocation\_id int NN}, 요청·출발지 \texttt{int NN}, 수량 \texttt{numeric NN}, 상태 \texttt{varchar NN}, 처리자 \texttt{int N}, 시간 NN/완료시간 N & PK; requests/locations/users FK; (request\_id,source\_location\_id) UNIQUE; 상태·수량 CHECK\\
-\texttt{material\_request\_actions} & \texttt{action\_id int NN}, 요청·행위자 \texttt{int NN}, 행위 \texttt{varchar NN}, 시간 NN, 메모 N & PK; requests/users FK; action\_type CHECK\\
-\texttt{central\_procurement\_requests} & \texttt{procurement\_request\_id int NN}, 요청자·현장·공정·자재 \texttt{int NN}, 수량 \texttt{numeric NN}, 상태 \texttt{varchar NN}, 메모 N, 시간 NN, 처리자·거래 FK·완료시간 N & PK; users/sites/stages/materials/transactions FK; 상태·수량 CHECK\\
-\texttt{manager\_material\_transfer\_requests} & \texttt{manager\_transfer\_request\_id int NN}, 요청자·현장·출발/도착지·자재 \texttt{int NN}, 수량 NN, 상태 NN, 메모 N, 시간 NN, 처리자·완료시간 N & PK; users/sites/locations/materials FK; 상태·수량·출발지$\ne$도착지 CHECK\\
+\texttt{inventory\_}\allowbreak\texttt{locations} & \texttt{location\_id int NN}, \texttt{location\_type varchar NN}, \texttt{site\_id int N}, 명칭 \texttt{varchar NN}, 설명 \texttt{text N} & PK; sites FK; site\_id UNIQUE; 중앙 1개 partial UNIQUE; 유형별 site\_id NULL 규칙 CHECK\\
+\texttt{inventory\_}\allowbreak\texttt{balances} & \texttt{balance\_id int NN}, \texttt{location\_id int NN}, \texttt{material\_id int NN}, \texttt{quantity numeric(14,2) NN}, \texttt{last\_updated timestamptz NN} & PK; locations/materials FK; (location\_id,material\_id) UNIQUE; quantity $\ge$ 0 CHECK\\
+\texttt{stage\_material\_}\allowbreak\texttt{plans} & \texttt{plan\_id int NN}, \texttt{stage\_id int NN}, \texttt{material\_id int NN}, \texttt{planned\_qty numeric NN}, \texttt{notes text N} & PK; stages/materials FK; (stage\_id,material\_id) UNIQUE; qty $>$ 0 CHECK\\
+\texttt{material\_}\allowbreak\texttt{transactions} & \texttt{tx\_id int NN}, 유형·상태 \texttt{varchar NN}, 출발/도착 위치·공정 \texttt{int N}, 자재·요청자 \texttt{int NN}, 승인자 \texttt{int N}, 수량 \texttt{numeric NN}, 시간 NN, 메모 N & PK; locations/stages/materials/users FK; 유형·상태·수량 CHECK\\
+\texttt{material\_}\allowbreak\texttt{requests} & \texttt{request\_id int NN}, 요청자·현장·공정·자재 \texttt{int NN}, 출발지 \texttt{int N}, 수량 \texttt{numeric NN}, 유형·상태 \texttt{varchar NN}, 시간 NN, 완료시간·메모 N & PK; users/sites/stages/materials/locations FK; 유형·상태·수량 CHECK\\
+\texttt{material\_request\_}\allowbreak\texttt{allocations} & \texttt{allocation\_id int NN}, 요청·출발지 \texttt{int NN}, 수량 \texttt{numeric NN}, 상태 \texttt{varchar NN}, 처리자 \texttt{int N}, 시간 NN/완료시간 N & PK; requests/locations/users FK; (request\_id,source\_location\_id) UNIQUE; 상태·수량 CHECK\\
+\texttt{material\_request\_}\allowbreak\texttt{actions} & \texttt{action\_id int NN}, 요청·행위자 \texttt{int NN}, 행위 \texttt{varchar NN}, 시간 NN, 메모 N & PK; requests/users FK; action\_type CHECK\\
+\texttt{central\_procurement\_}\allowbreak\texttt{requests} & \texttt{procurement\_request\_id int NN}, 요청자·현장·공정·자재 \texttt{int NN}, 수량 \texttt{numeric NN}, 상태 \texttt{varchar NN}, 메모 N, 시간 NN, 처리자·거래 FK·완료시간 N & PK; users/sites/stages/materials/transactions FK; 상태·수량 CHECK\\
+\texttt{manager\_material\_}\allowbreak\texttt{transfer\_requests} & \texttt{manager\_transfer\_request\_id int NN}, 요청자·현장·출발/도착지·자재 \texttt{int NN}, 수량 NN, 상태 NN, 메모 N, 시간 NN, 처리자·완료시간 N & PK; users/sites/locations/materials FK; 상태·수량·출발지$\ne$도착지 CHECK\\
 \texttt{notifications} & \texttt{notification\_id int NN}, 수신자 \texttt{int NN}, 행위자·요청 \texttt{int N}, 유형·제목 \texttt{varchar NN}, 메시지 \texttt{text NN}, 읽음 \texttt{boolean NN}, 시간 NN/읽은시간 N & PK; users/material\_requests FK\\
 \texttt{equipment} & \texttt{equipment\_id int NN}, 자산코드·명칭·분류·유형 \texttt{varchar NN}, 상태 NN, 현재위치 \texttt{int NN}, 설명 N & PK; asset\_code UNIQUE; locations FK; 분류·상태 CHECK\\
-\texttt{equipment\_transfer\_requests} & \texttt{transfer\_request\_id int NN}, 장비·요청현장·출발/도착지·요청자 \texttt{int NN}, 확인자 \texttt{int N}, 상태 NN, 시간 NN/완료시간·메모 N & PK; equipment/sites/locations/users FK; 상태·출발지$\ne$도착지 CHECK\\
-\texttt{stage\_equipment\_plans} & \texttt{plan\_id int NN}, 공정 \texttt{int NN}, 장비유형·분류 \texttt{varchar NN}, 수량 \texttt{int NN}, 메모 N & PK; stages FK; (stage\_id,type,category) UNIQUE; 분류·수량 CHECK\\
-\texttt{heavy\_equipment\_reservations} & \texttt{reservation\_id int NN}, 장비·공정 \texttt{int NN}, 시작/종료일 NN, 상태 NN, 요청자 NN, 승인자·반납일·사유·메모 N & PK; equipment/stages/users FK; 날짜·상태 CHECK; GiST 기간 EXCLUDE\\
-\texttt{tool\_rentals} & \texttt{rental\_id int NN}, 장비·공정·대여자 \texttt{int NN}, 대여시간 NN, 반납시간·메모 N & PK; equipment/stages/users FK; 반납시간 $\ge$ 대여시간 CHECK; 열린 대여 partial UNIQUE\\
+\texttt{equipment\_transfer\_}\allowbreak\texttt{requests} & \texttt{transfer\_request\_id int NN}, 장비·요청현장·출발/도착지·요청자 \texttt{int NN}, 확인자 \texttt{int N}, 상태 NN, 시간 NN/완료시간·메모 N & PK; equipment/sites/locations/users FK; 상태·출발지$\ne$도착지 CHECK\\
+\texttt{stage\_equipment\_}\allowbreak\texttt{plans} & \texttt{plan\_id int NN}, 공정 \texttt{int NN}, 장비유형·분류 \texttt{varchar NN}, 수량 \texttt{int NN}, 메모 N & PK; stages FK; (stage\_id,type,category) UNIQUE; 분류·수량 CHECK\\
+\texttt{heavy\_equipment\_}\allowbreak\texttt{reservations} & \texttt{reservation\_id int NN}, 장비·공정 \texttt{int NN}, 시작/종료일 NN, 상태 NN, 요청자 NN, 승인자·반납일·사유·메모 N & PK; equipment/stages/users FK; 날짜·상태 CHECK; GiST 기간 EXCLUDE\\
+\texttt{tool\_}\allowbreak\texttt{rentals} & \texttt{rental\_id int NN}, 장비·공정·대여자 \texttt{int NN}, 대여시간 NN, 반납시간·메모 N & PK; equipment/stages/users FK; 반납시간 $\ge$ 대여시간 CHECK; 열린 대여 partial UNIQUE\\
 \texttt{workers} & \texttt{worker\_id int NN}, 사용자·현장 \texttt{int NN}, 코드·명칭·직종 \texttt{varchar NN}, 전화 \texttt{varchar N}, 가용 \texttt{boolean NN}, 메모 N & PK; users/sites FK; user\_id·worker\_code UNIQUE\\
-\texttt{worker\_equipment\_requests} & \texttt{tool\_request\_id int NN}, Worker·공정·도착지 \texttt{int NN}, 장비명 \texttt{varchar NN}, 선택 장비/출발지/처리자 \texttt{int N}, 상태 NN, 사유 NN, 반려사유 N, 시간 NN/완료시간 N & PK; users/stages/equipment/locations FK; 상태·출발지$\ne$도착지 CHECK\\
-\texttt{stage\_worker\_plans} & \texttt{plan\_id int NN}, 공정 \texttt{int NN}, 직종 \texttt{varchar NN}, 인원 \texttt{int NN}, 메모 N & PK; stages FK; (stage\_id,trade) UNIQUE; count $>$ 0 CHECK\\
-\texttt{worker\_assignments} & \texttt{assignment\_id int NN}, Worker·공정·배정자 \texttt{int NN}, 시작/종료일 NN, 상태 NN, 메모 N & PK; workers/stages/users FK; 날짜·상태 CHECK; GiST 기간 EXCLUDE\\
+\texttt{worker\_equipment\_}\allowbreak\texttt{requests} & \texttt{tool\_request\_id int NN}, Worker·공정·도착지 \texttt{int NN}, 장비명 \texttt{varchar NN}, 선택 장비/출발지/처리자 \texttt{int N}, 상태 NN, 사유 NN, 반려사유 N, 시간 NN/완료시간 N & PK; users/stages/equipment/locations FK; 상태·출발지$\ne$도착지 CHECK\\
+\texttt{stage\_worker\_}\allowbreak\texttt{plans} & \texttt{plan\_id int NN}, 공정 \texttt{int NN}, 직종 \texttt{varchar NN}, 인원 \texttt{int NN}, 메모 N & PK; stages FK; (stage\_id,trade) UNIQUE; count $>$ 0 CHECK\\
+\texttt{worker\_}\allowbreak\texttt{assignments} & \texttt{assignment\_id int NN}, Worker·공정·배정자 \texttt{int NN}, 시작/종료일 NN, 상태 NN, 메모 N & PK; workers/stages/users FK; 날짜·상태 CHECK; GiST 기간 EXCLUDE\\
 \bottomrule
 \end{longtable}
-\normalsize
+\endgroup
 
 \subsection{정규화와 무결성}
-스키마는 제3정규형(3NF)을 따른다. 사용자, 현장 소속, 공정, 자재, 창고, 현재고, 거래, 요청, 알림을 별도 관계로 분리했다. 각 비키 속성은 해당 테이블의 키에만 종속하며, 자재명·현장명처럼 다른 엔터티에 종속하는 값은 거래·요청 테이블에 중복 저장하지 않고 FK로 참조한다. \texttt{inventory\_balances}는 거래 이력 집계를 매번 수행하지 않기 위한 현재고 관계이며, 재고 변경 시 \texttt{material\_transactions} 기록과 같은 트랜잭션에서 함께 갱신한다.
+스키마는 제3정규형(3NF)을 따른다. 사용자, 현장 소속, 공정, 자재, 창고, 현재고, 거래, 요청, 알림을 별도 관계로 분리했다. 각 비키 속성은 해당 테이블의 키에만 종속하며, 자재명·현장명처럼 다른 엔터티에 종속하는 값은 거래·요청 테이블에 중복 저장하지 않고 FK로 참조한다. \texttt{inventory\_}\allowbreak\texttt{balances}는 거래 이력 집계를 매번 수행하지 않기 위한 현재고 관계이며, 재고 변경 시 \texttt{material\_}\allowbreak\texttt{transactions} 기록과 같은 트랜잭션에서 함께 갱신한다.
 \begin{Verbatim}
 CREATE TABLE inventory_balances (
   balance_id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -244,7 +248,7 @@ Construction GearPlan은 중앙·현장 재고, 공정 계획, 장비·인력 �
 \appendix
 \section{저장소와 시연 동영상}
 \begin{itemize}
-\item 저장소: 제출 시 실제 GitHub 저장소 주소로 교체
+\item 저장소: \url{https://github.com/zwera/ConstructionGearPlan.git}
 \item 시연 동영상: \url{https://drive.google.com/drive/folders/1cdBF4Ts6ag-dMj0cUgOLPmolCPoa-9_Y?usp=drive_link}
 \end{itemize}
 \end{document}
