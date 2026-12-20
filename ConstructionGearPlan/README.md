@@ -47,7 +47,9 @@ psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f sql/seed.sql
 - `docs/ConstructionGearPlan_user-scenario.md`
 - `docs/ConstructionGearPlan_spec.xlsx`
 - `docs/ConstructionGearPlan_erd.md` 및 HTML ERD 산출물
+- `docs/ConstructionGearPlan_erd.pdf` (5장 ERD 다이어그램)
 - `docs/ConstructionGearPlan_report.tex`
+- `docs/ConstructionGearPlan_report.pdf`
 
 ## 시연 상황별 실행 방법
 

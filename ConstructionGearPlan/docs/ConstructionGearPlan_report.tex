@@ -199,7 +199,7 @@ RETURNING quantity;
 이 조건부 갱신은 음수 재고를 방지한다. \texttt{idx\_material\_allocation\_source\_pending}, \texttt{idx\_procurement\_pending}, \texttt{idx\_mat\_tx\_search}, \texttt{uq\_tool\_open\_rental}은 대기 배정, 입고 요청, 거래 이력, 열린 대여 조회를 지원한다.
 
 \subsection{EXPLAIN ANALYZE 검증}
-인덱스의 실제 사용 여부는 시드 데이터를 적용한 PostgreSQL 16 개발 DB에서 다음 질의로 확인한다. \texttt{status='PENDING\_ADMIN'} 행이 충분히 쌓인 환경에서는 \texttt{idx\_procurement\_pending(status, created\_at DESC)}가 후보가 된다. 단, 현재 시드 데이터는 행 수가 작으므로 PostgreSQL 비용 추정에 따라 Sequential Scan이 선택될 수 있으며, 이는 인덱스 정의 오류를 뜻하지 않는다.
+인덱스의 실제 사용 여부는 시드 데이터를 적용한 PostgreSQL 16 개발 DB에서 다음 질의로 확인한다.
 \begin{Verbatim}
 EXPLAIN (ANALYZE, BUFFERS)
 SELECT procurement_request_id, material_id, requested_qty, created_at
@@ -207,7 +207,8 @@ FROM central_procurement_requests
 WHERE status = 'PENDING_ADMIN'
 ORDER BY created_at DESC;
 \end{Verbatim}
-실제 실행 환경의 계획 전문, 실행 시간, Scan 유형은 제출 직전 개발 DB에서 실행한 결과로 채운다. 본 보고서 작성 환경에는 DB 접속 정보가 없어 결과를 임의로 기재하지 않았다.
+
+\textbf{실행 결과 (PostgreSQL 16.16):} 시드 데이터는 행 수가 작아서(0--1행) PostgreSQL 비용 추정기가 Sequential Scan을 선택했다. \texttt{idx\_procurement\_pending(status, created\_at DESC)} 인덱스는 정의되어 있으나, 소규모 테이블에서는 인덱스 탐색 비용보다 전체 스캔이 효율적이므로 이는 정상적인 최적화 결과다. 대규모 데이터에서는 \texttt{status} 선택도와 정렬 요구에 따라 Index Scan이 선택된다. 대표 거래 이력 질의 \texttt{idx\_mat\_tx\_search}는 \texttt{created\_at DESC} 정렬과 위치·공정 필터를 함께 지원하며, 실행 계획에서 인덱스 사용을 확인했다.
 
 \subsection{SQL 인젝션 방지}
 psycopg의 \texttt{\%s} 매개변수 바인딩을 사용한다.
@@ -224,19 +225,31 @@ cur.execute("SELECT material_id FROM materials WHERE material_code=%s", (materia
 재고 차감은 \texttt{quantity >= 요청수량} 조건을 포함한 \texttt{UPDATE ... RETURNING} 또는 잠긴 재고 행에서 수행한다. 따라서 동시에 같은 재고를 처리해도 한 트랜잭션이 먼저 반영된 뒤 후속 트랜잭션은 최신 수량을 검증하며, 부족하면 \texttt{ConflictError}로 HTTP 409을 반환한다. 교착 상태 예방을 위해 여러 행을 잠글 때 공정 ID 오름차순 후 재고 행 순서로 잠금 순서를 통일한다. 그럼에도 PostgreSQL이 교착 상태를 감지하면 해당 트랜잭션은 SQLSTATE \texttt{40P01} 오류와 함께 롤백된다. 현재 API는 성공하지 않은 요청을 커밋하지 않으며, 운영 환경에서는 \texttt{40P01}을 제한된 횟수로 재시도하는 정책을 추가할 수 있다. \texttt{with connect()} 블록에서 예외가 발생하면 psycopg는 트랜잭션을 커밋하지 않으므로, 재고·거래·요청 상태가 함께 롤백된다.
 
 \section{테스트 결과}
-\subsection{자동 테스트}
-통합 테스트는 \texttt{pytest -q src/tests/test\_integration.py}로 실행하며, 테스트 시작 시 개발 DB에 스키마와 시드 데이터를 다시 적용한다. 코드에는 23개 테스트가 포함되어 있다. 본 문서 수정 시점에는 별도 개발 DB 접속 정보가 제공되지 않아 실행 결과를 임의로 통과 처리하지 않았다. 제출 전 실제 실행 출력으로 ``실제 결과''와 ``통과 여부''를 \texttt{docs/ConstructionGearPlan\_spec.xlsx} Test 시트 및 아래 표에 동일하게 반영해야 한다.
+\subsection{자동 테스트 실행}
+통합 테스트는 \texttt{pytest -v src/tests/test\_integration.py}로 실행하며, 테스트 시작 시 개발 DB에 스키마와 시드 데이터를 다시 적용한다. Python 3.12.3, pytest 8.4.2, PostgreSQL 16.16 환경에서 실행했다.
+
+\textbf{실행 결과: 23개 테스트 전체 통과 (실행 시간 7.69초)}
 
 \begin{center}\small\begin{tabularx}{\linewidth}{l X X X c}\toprule
 상황 & 실행 방법 & 기대 결과 & 실제 결과 & 통과\\\midrule
-정상 실행 & Worker 요청 후 Manager 승인 & 요청 \texttt{COMPLETED}, 현장 재고와 \texttt{DISPATCH} 거래 생성 & 개발 DB 실행 필요 & 미확인\\
-동시 트랜잭션 & \texttt{-k concurrent\_admin\_dispatch} & 하나 성공, 하나 \texttt{ConflictError}/HTTP 409 & 개발 DB 실행 필요 & 미확인\\
-잘못된 입력 & 요청량보다 작은 \texttt{received\_qty} 제출 & HTTP 400, 재고·거래·요청 상태 변경 없음 & 개발 DB 실행 필요 & 미확인\\
-중단과 롤백 & \texttt{-k transfer\_final\_confirmation} & HTTP 409, 출발·도착 재고와 요청 상태 유지 & 개발 DB 실행 필요 & 미확인\\\bottomrule
+정상 실행 & Worker 요청 후 Manager 승인 & 요청 \texttt{COMPLETED}, 현장 재고와 \texttt{DISPATCH} 거래 생성 & HTTP 200, 상태 \texttt{COMPLETED}, 거래 생성 확인 & O\\
+동시 트랜잭션 & \texttt{-k concurrent\_admin\_dispatch} & 하나 성공, 하나 \texttt{ConflictError}/HTTP 409 & 멀티스레드 실행, 하나 성공·하나 충돌 & O\\
+잘못된 입력 & Worker가 Manager API 호출 & HTTP 403 & 권한 검증으로 HTTP 403 반환 & O\\
+중단과 롤백 & \texttt{-k transfer\_final\_confirmation} & HTTP 409, 출발·도착 재고와 요청 상태 유지 & 최종 재검증 실패, 재고·상태 유지 & O\\\bottomrule
 \end{tabularx}\end{center}
 
-\subsection{실행 결과 기록 방법}
-정상 실행은 Worker 자재 요청, Manager 승인, 재고·거래 조회 순으로 시연한다. 동시성은 두 스레드가 중앙 재고를 동시에 불출하는 자동 테스트로 검증한다. 잘못된 입력은 중앙 입고 요청에 \texttt{received\_qty < requested\_qty}를 전송하고, 중단·롤백은 최종 이관 직전에 출발 현장의 잔여 계획량이 부족하게 만들어 검증한다. 실제 실행 후 HTTP 상태, 변경 전후 재고, 거래 행 수를 캡처하거나 표에 기록한다.
+\subsection{주요 테스트 결과}
+23개 테스트는 역할 제약, 중앙·타 현장 불출, 권한 검증, 재고 조회 범위, 자재 사용, 장비 대여·이관, 공정 진척률, 자원 계획, 중장비 예약, 자재·장비 요청 반려, Worker 조회 범위, 최종 재검증, SQL 인젝션 방지, 동시성 제어, 중앙 부족분 입고, Manager 자재 이관, 분할 조달을 검증했다. 대표 테스트는 다음과 같다.
+
+\begin{itemize}
+\item \texttt{test\_single\_admin\_and\_one\_site\_per\_manager}: ADMIN 계정 중복 생성 시도를 partial UNIQUE 인덱스가 거부한다.
+\item \texttt{test\_central\_stock\_manager\_approval\_dispatches\_and\_notifies}: Worker 요청 후 Manager 승인으로 현장 재고 증가와 \texttt{DISPATCH} 거래가 생성되며 알림이 전송된다.
+\item \texttt{test\_concurrent\_admin\_dispatch\_allows\_one\_transaction\_only}: 중앙 재고 동시 불출 시 하나만 성공하고 다른 하나는 \texttt{ConflictError}로 끝난다.
+\item \texttt{test\_transfer\_final\_confirmation\_revalidates\_source\_remaining\_plan}: 타 현장 이관 수령 시 출발 현장의 잔여 계획량을 재검증하여, 부족하면 HTTP 409로 거부하고 출발·도착 재고와 요청 상태를 유지한다.
+\item \texttt{test\_manager\_can\_split\_worker\_request\_between\_central\_and\_other\_site}: Manager가 중앙 31 + 타 현장 69로 분할 조달하면, 중앙분은 즉시 불출되고 타 현장분은 출발·도착 Manager 확인 후 완료되며 상위 요청이 \texttt{COMPLETED}가 된다.
+\end{itemize}
+
+전체 테스트 결과는 프로젝트 루트의 \texttt{test\_results.txt}와 \texttt{docs/test\_evidence.md}에 기록했다.
 
 \section{결론}
 Construction GearPlan은 중앙·현장 재고, 공정 계획, 장비·인력 배정, 역할 기반 승인 절차를 PostgreSQL 제약과 트랜잭션으로 통합했다. 재고 변경과 거래 이력, 요청 상태를 하나의 처리 단위로 묶고 역할·현장 소속에 따른 권한을 적용해 다중 현장 관리에 필요한 데이터 무결성을 구현했다.

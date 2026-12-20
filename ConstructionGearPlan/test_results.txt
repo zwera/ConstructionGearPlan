@@ -1,0 +1,31 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.3, pytest-8.4.2, pluggy-1.7.0 -- /mnt/ludus_directorium/home/zwera/2026-database-project/.venv/bin/python3
+cachedir: .pytest_cache
+rootdir: /mnt/ludus_directorium/home/zwera/2026-database-project
+collecting ... collected 23 items
+
+tests/test_integration.py::test_single_admin_and_one_site_per_manager PASSED [  4%]
+tests/test_integration.py::test_central_stock_manager_approval_dispatches_and_notifies PASSED [  8%]
+tests/test_integration.py::test_other_site_flow_requires_all_approval_steps PASSED [ 13%]
+tests/test_integration.py::test_worker_cannot_approve_request PASSED     [ 17%]
+tests/test_integration.py::test_inventory_views_enforce_role_scope_and_manager_surplus_search PASSED [ 21%]
+tests/test_integration.py::test_worker_usage_immediately_deducts_own_site_stock_and_writes_history PASSED [ 26%]
+tests/test_integration.py::test_worker_can_rent_and_return_same_site_tool_only PASSED [ 30%]
+tests/test_integration.py::test_only_manager_can_update_own_stage_progress PASSED [ 34%]
+tests/test_integration.py::test_manager_can_directly_request_and_dispatch_central_material PASSED [ 39%]
+tests/test_integration.py::test_admin_and_manager_can_save_stage_resource_plans PASSED [ 43%]
+tests/test_integration.py::test_small_tool_transfer_moves_welding_tool_after_source_admin_and_destination_steps PASSED [ 47%]
+tests/test_integration.py::test_worker_resource_view_shows_current_rented_tool_for_assigned_stage PASSED [ 52%]
+tests/test_integration.py::test_admin_can_reject_heavy_reservation_with_reason PASSED [ 56%]
+tests/test_integration.py::test_manager_can_reject_worker_material_request_with_reason PASSED [ 60%]
+tests/test_integration.py::test_worker_central_tool_request_needs_manager_selection_then_admin_approval PASSED [ 65%]
+tests/test_integration.py::test_worker_other_site_tool_request_ends_on_source_manager_dispatch_without_admin PASSED [ 69%]
+tests/test_integration.py::test_worker_cannot_bypass_catalog_or_equipment_scope_and_sees_availability_only PASSED [ 73%]
+tests/test_integration.py::test_transfer_final_confirmation_revalidates_source_remaining_plan PASSED [ 78%]
+tests/test_integration.py::test_admin_history_and_search_queries_are_parameterized PASSED [ 82%]
+tests/test_integration.py::test_concurrent_admin_dispatch_allows_one_transaction_only PASSED [ 86%]
+tests/test_integration.py::test_manager_insufficient_central_request_creates_procurement_then_admin_auto_dispatches PASSED [ 91%]
+tests/test_integration.py::test_manager_can_directly_transfer_other_site_material_without_admin_approval PASSED [ 95%]
+tests/test_integration.py::test_manager_can_split_worker_request_between_central_and_other_site PASSED [100%]
+
+============================== 23 passed in 7.69s ==============================
