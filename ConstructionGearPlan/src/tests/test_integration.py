@@ -9,8 +9,8 @@ from db import connect
 def reset_database():
     env_url=os.environ.get('DATABASE_URL') or next(x.split('=',1)[1] for x in (PROJECT_ROOT/'.env').read_text().splitlines() if x.startswith('DATABASE_URL='))
     u=urllib.parse.urlparse(env_url); env={**os.environ,'PGPASSWORD':urllib.parse.unquote(u.password)}
-    subprocess.run(['psql',f'host={u.hostname} port={u.port} dbname={u.path[1:]} user={u.username}','-v','ON_ERROR_STOP=1','-f','schema.sql'],cwd=PROJECT_ROOT,env=env,check=True)
-    subprocess.run(['psql',f'host={u.hostname} port={u.port} dbname={u.path[1:]} user={u.username}','-v','ON_ERROR_STOP=1','-f','seed.sql'],cwd=PROJECT_ROOT,env=env,check=True)
+    subprocess.run(['psql',f'host={u.hostname} port={u.port} dbname={u.path[1:]} user={u.username}','-v','ON_ERROR_STOP=1','-f','sql/schema.sql'],cwd=PROJECT_ROOT,env=env,check=True)
+    subprocess.run(['psql',f'host={u.hostname} port={u.port} dbname={u.path[1:]} user={u.username}','-v','ON_ERROR_STOP=1','-f','sql/seed.sql'],cwd=PROJECT_ROOT,env=env,check=True)
 def login(client,name):
     r=client.post('/api/login',json={'username':name,'password':'demo1234'});assert r.status_code==200;return client
 def request_id(client,qty):
